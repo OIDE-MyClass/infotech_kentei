@@ -110,12 +110,25 @@
         </p>
       </div>
 
+      <!-- ★新設：検定本番カウントダウン ＆ 連続学習記録ダッシュボード -->
+      <div class="grid gap-4 md:grid-cols-2">
+        <!-- 検定本番カウントダウンカード -->
+        <div id="exam-countdown-card" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+          <!-- JSで自動生成 -->
+        </div>
+
+        <!-- 連続学習日数カード -->
+        <div id="study-streak-card" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+          <!-- JSで自動生成 -->
+        </div>
+      </div>
+
       <!-- 学習リマインダー通知（OneSignal WebPush）カード -->
       <div id="push-notification-card" class="hidden bg-white p-4 md:p-5 rounded-2xl border border-slate-200 shadow-sm">
         <!-- JSで端末・許可状態に応じて表示を自動生成 -->
       </div>
 
-      <!-- ★新設：授業用・確認問題（例題） -->
+      <!-- 授業用・確認問題（例題） -->
       <div id="lesson-mode-section" class="space-y-3 pt-1">
         <h3 class="font-bold text-slate-500 text-sm px-2 flex items-center gap-1.5">
           <span>🏫 授業の振り返り</span>
@@ -167,7 +180,7 @@
       </div>
     </div>
 
-    <!-- ★新設：3.5 授業用・単元選択画面 -->
+    <!-- 3.5 授業用・単元選択画面 -->
     <div id="view-lesson" class="hidden max-w-3xl mx-auto space-y-6 animate-fade-in">
       <div class="flex items-center gap-4">
         <div class="bg-amber-100 p-3.5 rounded-2xl text-amber-600">
@@ -229,7 +242,7 @@
             <p id="quiz-description" class="font-bold text-blue-900 leading-relaxed text-sm md:text-base whitespace-pre-wrap"></p>
           </div>
 
-          <!-- 図・画像の表示枠 -->
+          <!-- 図・画像の表示枠（エラー時にimgタグが消えないよう分離済み） -->
           <div id="quiz-image-container" class="hidden mb-6 rounded-xl overflow-hidden border border-slate-200 shadow-sm bg-white p-3 text-center">
             <img id="quiz-image" src="" alt="問題の図" referrerpolicy="no-referrer" class="max-w-full h-auto mx-auto rounded-lg object-contain bg-slate-50" style="max-height: 300px;">
             <div id="quiz-image-error" class="hidden text-center p-4 text-red-500 text-sm">画像の読み込みに失敗しました</div>
@@ -300,6 +313,11 @@
           <span class="text-2xl text-slate-400 font-medium">/</span>
           <span id="result-total" class="text-3xl text-slate-600">0</span>
         </div>
+
+        <!-- 連続学習記録バッジ -->
+        <div id="result-streak-badge" class="inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200">
+          🔥 連続 1 日達成！
+        </div>
       </div>
 
       <div class="space-y-3">
@@ -319,16 +337,202 @@
 
   <script>
     // =========================================================================
-    // 1. GASのウェブアプリURL（設定済み）
+    // 1. 基本設定（試験日・GAS URL・OneSignal App ID）
     // =========================================================================
+    // ★検定試験の名称と試験日（YYYY-MM-DD形式）を実際の受験日に合わせて書き換えてください
+    const EXAM_TITLE = "第77回 情報技術検定";
+    const EXAM_DATE  = "2027-01-15"; // 空欄 "" にするとカウントダウンカードを非表示にできます
+
+    // GASのウェブアプリURL
     const GAS_URL = "https://script.google.com/macros/s/AKfycbxLv8FLUrq6EgcnMjezL_JzK7x7RS1MCfoOAI9KTb2TMZgS846tocVCtmj5RFavva4Q/exec";
 
-    // =========================================================================
-    // 2. OneSignal の App ID（設定済み）
-    // =========================================================================
+    // OneSignal の App ID
     const ONESIGNAL_APP_ID = "004d1840-55df-4031-a00b-d4435ccd3ffd";
 
-    // OneSignal 初期化（GitHub Pagesのサブディレクトリ公開にも自動対応）
+    // =========================================================================
+    // 2. カウントダウン ＆ 連続学習日数（localStorage）管理
+    // =========================================================================
+    const STREAK_STORAGE_KEY = "infotech_kentei_study_stats_v1";
+
+    // ローカル時間（日本時間）で YYYY-MM-DD 文字列を取得するヘルパー
+    function getLocalDateString(dateObj = new Date()) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dateObj.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    // 昨日の YYYY-MM-DD 文字列を取得
+    function getYesterdayDateString() {
+      const d = new Date();
+      d.setDate(d.getDate() - 1);
+      return getLocalDateString(d);
+    }
+
+    // 連続学習データの読み込み＆現在の有効連続日数を計算
+    function getStudyStats() {
+      const defaultStats = {
+        streak: 0,
+        bestStreak: 0,
+        lastStudyDate: "",
+        totalCorrect: 0,
+        totalAnswered: 0
+      };
+
+      try {
+        const raw = localStorage.getItem(STREAK_STORAGE_KEY);
+        if (!raw) return { ...defaultStats, studiedToday: false };
+
+        const saved = { ...defaultStats, ...JSON.parse(raw) };
+        const today = getLocalDateString();
+        const yesterday = getYesterdayDateString();
+
+        if (saved.lastStudyDate === today) {
+          return { ...saved, studiedToday: true };
+        } else if (saved.lastStudyDate === yesterday) {
+          return { ...saved, studiedToday: false };
+        } else {
+          // 1日以上空いた場合は現在の連続日数を0リセット（最高記録は保持）
+          return { ...saved, streak: 0, studiedToday: false };
+        }
+      } catch (e) {
+        console.error("localStorage read error:", e);
+        return { ...defaultStats, studiedToday: false };
+      }
+    }
+
+    // 採点完了時に学習記録を更新する
+    function recordDailyStudyProgress(correctCount, questionCount) {
+      try {
+        const current = getStudyStats();
+        const today = getLocalDateString();
+        const yesterday = getYesterdayDateString();
+
+        let newStreak = current.streak;
+        if (current.lastStudyDate === today) {
+          // すでに今日学習済みの場合は連続日数を維持（最低1）
+          newStreak = Math.max(1, current.streak);
+        } else if (current.lastStudyDate === yesterday) {
+          // 昨日に続いて学習した場合は +1
+          newStreak = current.streak + 1;
+        } else {
+          // 初回または途切れた後の再開は 1日目
+          newStreak = 1;
+        }
+
+        const updated = {
+          streak: newStreak,
+          bestStreak: Math.max(current.bestStreak || 0, newStreak),
+          lastStudyDate: today,
+          totalCorrect: (current.totalCorrect || 0) + correctCount,
+          totalAnswered: (current.totalAnswered || 0) + questionCount
+        };
+
+        localStorage.setItem(STREAK_STORAGE_KEY, JSON.stringify(updated));
+        return updated;
+      } catch (e) {
+        console.error("localStorage write error:", e);
+        return { streak: 1, bestStreak: 1, totalCorrect: correctCount };
+      }
+    }
+
+    // ホーム画面の「検定本番カウントダウン」カードの描画
+    function renderExamCountdownCard() {
+      const cardEl = document.getElementById('exam-countdown-card');
+      if (!cardEl) return;
+
+      if (!EXAM_DATE) {
+        cardEl.classList.add('hidden');
+        return;
+      }
+
+      const parts = EXAM_DATE.split('-').map(Number);
+      if (parts.length !== 3 || parts.some(isNaN)) {
+        cardEl.classList.add('hidden');
+        return;
+      }
+
+      const now = new Date();
+      const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const examMidnight = new Date(parts[0], parts[1] - 1, parts[2]);
+      const diffDays = Math.round((examMidnight - todayMidnight) / (1000 * 60 * 60 * 24));
+
+      // 試験日を過ぎていたら自動で非表示
+      if (diffDays < 0) {
+        cardEl.classList.add('hidden');
+        return;
+      }
+
+      cardEl.classList.remove('hidden');
+      const formattedDate = `${parts[0]}年${parts[1]}月${parts[2]}日`;
+
+      if (diffDays === 0) {
+        cardEl.className = "bg-gradient-to-br from-rose-500 to-orange-500 text-white p-5 rounded-2xl shadow-sm flex flex-col justify-between";
+        cardEl.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold bg-white/20 px-2.5 py-1 rounded-full">📅 ${escapeHtml(EXAM_TITLE)}</span>
+            <i data-lucide="flame" class="w-5 h-5 text-amber-200"></i>
+          </div>
+          <div class="my-3">
+            <p class="text-2xl font-black tracking-tight">本日は試験本番！</p>
+            <p class="text-xs text-rose-100 mt-1">落ち着いて実力を発揮しよう！</p>
+          </div>
+          <p class="text-[11px] text-rose-100 font-medium">試験日：${formattedDate}</p>
+        `;
+      } else {
+        const urgencyColor = diffDays <= 7 ? "text-rose-600" : diffDays <= 14 ? "text-amber-600" : "text-blue-600";
+        cardEl.className = "bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between";
+        cardEl.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full truncate">${escapeHtml(EXAM_TITLE)}</span>
+            <i data-lucide="calendar-clock" class="w-5 h-5 text-blue-500 flex-shrink-0"></i>
+          </div>
+          <div class="my-2.5 flex items-baseline gap-1.5">
+            <span class="text-sm font-bold text-slate-600">本番まであと</span>
+            <span class="text-4xl font-black ${urgencyColor} tracking-tight">${diffDays}</span>
+            <span class="text-base font-bold text-slate-700">日</span>
+          </div>
+          <p class="text-xs text-slate-400 font-medium">試験予定日：${formattedDate}</p>
+        `;
+      }
+    }
+
+    // ホーム画面の「連続学習日数」カードの描画
+    function renderStudyStreakCard() {
+      const cardEl = document.getElementById('study-streak-card');
+      if (!cardEl) return;
+
+      const stats = getStudyStats();
+      const statusBadge = stats.studiedToday
+        ? `<span class="text-[11px] font-bold bg-emerald-100 text-emerald-700 px-2.5 py-0.5 rounded-full">✅ 今日の学習クリア</span>`
+        : `<span class="text-[11px] font-bold bg-amber-100 text-amber-700 px-2.5 py-0.5 rounded-full">💡 今日解いて記録更新！</span>`;
+
+      cardEl.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold text-slate-600 flex items-center gap-1">
+            <span>🔥 連続学習記録</span>
+          </span>
+          ${statusBadge}
+        </div>
+        <div class="my-2.5 flex items-baseline justify-between">
+          <div class="flex items-baseline gap-1">
+            <span class="text-4xl font-black ${stats.streak > 0 ? 'text-orange-500' : 'text-slate-400'} tracking-tight">${stats.streak}</span>
+            <span class="text-base font-bold text-slate-700">日連続</span>
+          </div>
+          <div class="text-right text-xs text-slate-500 space-y-0.5">
+            <p>最高：<span class="font-bold text-slate-700">${stats.bestStreak}日</span></p>
+            <p>累計正解：<span class="font-bold text-blue-600">${stats.totalCorrect}問</span></p>
+          </div>
+        </div>
+        <p class="text-xs text-slate-400 font-medium">
+          ${stats.studiedToday ? '素晴らしいペースです！明日も続けよう' : '1大問でも採点すると今日の記録がつきます'}
+        </p>
+      `;
+    }
+
+    // =========================================================================
+    // 3. OneSignal 初期化（GitHub Pagesのサブディレクトリ公開にも自動対応）
+    // =========================================================================
     let oneSignalInstance = null;
     window.OneSignalDeferred = window.OneSignalDeferred || [];
 
@@ -354,7 +558,6 @@
       });
     }
 
-    // 端末判定（iOS / PWAスタンドアロンモード）
     function isIosDevice() {
       return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -364,7 +567,6 @@
       return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
     }
 
-    // ホーム画面の「学習リマインダー通知」カードの描画
     function renderPushNotificationCard() {
       const cardEl = document.getElementById('push-notification-card');
       if (!cardEl) return;
@@ -465,7 +667,7 @@
     }
 
     // =========================================================================
-    // 3. クイズアプリのメインロジック
+    // 4. クイズアプリのメインロジック
     // =========================================================================
 
     const KANA_BANK = ['ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク', 'ケ', 'コ', 'サ', 'シ', 'ス', 'セ', 'ソ', 'タ', 'チ', 'ツ', 'テ', 'ト'];
@@ -554,7 +756,6 @@
 
       if (modeParam === 'lesson') {
         if (genreParam) {
-          // 小分類名が一致する単元を探して直接開始
           for (const mainCat of Object.keys(state.quizData || {})) {
             if (state.quizData[mainCat][genreParam]) {
               startLessonQuiz(mainCat, genreParam);
@@ -638,6 +839,8 @@
 
     // --- ホーム画面の描画 ---
     function renderHome() {
+      renderExamCountdownCard();
+      renderStudyStreakCard();
       renderPushNotificationCard();
 
       const categoryListEl = document.getElementById('category-list');
@@ -674,7 +877,7 @@
       }).join('');
     }
 
-    // --- ★新設：授業用・確認問題（例題）一覧画面を開く ---
+    // --- 授業用・確認問題（例題）一覧画面を開く ---
     function openLessonView() {
       state.isLessonMode = true;
       renderLessonCategoryList();
@@ -740,7 +943,7 @@
       lucide.createIcons();
     }
 
-    // --- ★新設：授業用・確認問題（例題）の開始（出題順は固定） ---
+    // --- 授業用・確認問題（例題）の開始（出題順は固定） ---
     function startLessonQuiz(mainCat, subCat) {
       const originalSets = state.quizData[mainCat][subCat] || [];
       const exampleSets = originalSets.filter(s => s.isExample === true);
@@ -754,7 +957,6 @@
       state.isLessonMode = true;
       state.selectedMainCategory = mainCat;
       state.selectedSubCategory = subCat;
-      // 授業用は順番をシャッフルせず、スプレッドシートの上から順に出題
       state.taskSets = [...exampleSets];
       state.score = 0;
       state.totalQuestionsCount = exampleSets.reduce((acc, set) => acc + set.questions.length, 0);
@@ -907,6 +1109,7 @@
       document.getElementById('quiz-total-num').textContent = state.taskSets.length;
       document.getElementById('quiz-description').textContent = currentTask.description;
 
+      // 画像の表示制御（エラー時でもimg要素を保持）
       const imgContainer = document.getElementById('quiz-image-container');
       const imgEl = document.getElementById('quiz-image');
       const imgErrorEl = document.getElementById('quiz-image-error');
@@ -1103,6 +1306,7 @@
       }
     }
 
+    // 採点処理（ここで連続学習日数・累計正解数を保存）
     function submitAnswers() {
       state.isSubmitted = true;
       const currentTask = state.taskSets[state.currentTaskIndex];
@@ -1119,6 +1323,10 @@
       }
 
       state.score += correctCount;
+
+      // 連続学習日数の記録を更新
+      recordDailyStudyProgress(correctCount, currentTask.questions.length);
+
       renderQuestions();
       updateActionButtons();
     }
@@ -1157,6 +1365,13 @@
         scoreEl.className = "text-green-500";
       } else {
         scoreEl.className = state.isLessonMode ? "text-amber-600" : "text-blue-600";
+      }
+
+      // 連続学習バッジの更新
+      const stats = getStudyStats();
+      const streakBadge = document.getElementById('result-streak-badge');
+      if (streakBadge) {
+        streakBadge.textContent = `🔥 連続 ${stats.streak} 日達成！（累計 ${stats.totalCorrect} 問正解）`;
       }
 
       const wrongBtn = document.getElementById('btn-restart-wrong');
@@ -1198,11 +1413,13 @@
       }
     }
 
-    // ナビゲーション制御
+    // ナビゲーション制御（ホームに戻ったときも最新の学習記録を再描画）
     function goHome() {
       state.isLessonMode = false;
       state.selectedMainCategory = null;
       state.selectedSubCategory = null;
+      renderExamCountdownCard();
+      renderStudyStreakCard();
       switchView('home');
     }
 
