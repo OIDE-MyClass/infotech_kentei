@@ -232,6 +232,7 @@
           <!-- 図・画像の表示枠 -->
           <div id="quiz-image-container" class="hidden mb-6 rounded-xl overflow-hidden border border-slate-200 shadow-sm bg-white p-3 text-center">
             <img id="quiz-image" src="" alt="問題の図" referrerpolicy="no-referrer" class="max-w-full h-auto mx-auto rounded-lg object-contain bg-slate-50" style="max-height: 300px;">
+            <div id="quiz-image-error" class="hidden text-center p-4 text-red-500 text-sm">画像の読み込みに失敗しました</div>
           </div>
 
           <!-- 長文テキストの表示枠 -->
@@ -908,14 +909,25 @@
 
       const imgContainer = document.getElementById('quiz-image-container');
       const imgEl = document.getElementById('quiz-image');
+      const imgErrorEl = document.getElementById('quiz-image-error');
+
       if (currentTask.imageUrl) {
-        imgEl.src = formatImageUrl(currentTask.imageUrl);
-        imgEl.onerror = () => {
-          imgContainer.innerHTML = '<div class="text-center p-4 text-red-500 text-sm">画像の読み込みに失敗しました</div>';
-        };
+        if (imgErrorEl) imgErrorEl.classList.add('hidden');
+        if (imgEl) {
+          imgEl.classList.remove('hidden');
+          imgEl.onerror = () => {
+            imgEl.classList.add('hidden');
+            if (imgErrorEl) imgErrorEl.classList.remove('hidden');
+          };
+          imgEl.src = formatImageUrl(currentTask.imageUrl);
+        }
         imgContainer.classList.remove('hidden');
       } else {
-        imgEl.src = "";
+        if (imgEl) {
+          imgEl.onerror = null;
+          imgEl.src = "";
+        }
+        if (imgErrorEl) imgErrorEl.classList.add('hidden');
         imgContainer.classList.add('hidden');
       }
 
